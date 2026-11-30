@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  terminal-zsh-setup — unified terminal & ZSH installer
+#  vukiterm — unified terminal & shell installer
 #
 #  Installs one terminal emulator (Terminator, Alacritty, Kitty or
-#  xfce4-terminal) plus ZSH, Powerlevel10k, plugins and Nerd Fonts on the Arch,
-#  Debian, Fedora and openSUSE families. Interactive arrow-key wizard by
-#  default, fully scriptable with -y. Run ./install.sh --help for options.
+#  xfce4-terminal) plus one shell (ZSH, Bash, fish or Nushell) with its
+#  prompt (Powerlevel10k for ZSH, Starship for the others), plugins and Nerd
+#  Fonts on the Arch, Debian, Fedora and openSUSE families. Interactive
+#  arrow-key wizard by default, fully scriptable with -y. Run
+#  ./install.sh --help for options.
 # ==============================================================================
 
 # Re-exec under bash when started from sh/zsh (`sh install.sh`, `zsh install.sh`).
@@ -15,15 +17,15 @@ set -euo pipefail
 shopt -s extglob
 
 if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
-    echo "terminal-zsh-setup needs bash 4.4 or newer (found ${BASH_VERSION})." >&2
+    echo "vukiterm needs bash 4.4 or newer (found ${BASH_VERSION})." >&2
     exit 1
 fi
 
 # ------------------------------------------------------------------------------
 #  Metadata & paths
 # ------------------------------------------------------------------------------
-readonly VERSION="3.1.0"
-readonly SCRIPT_NAME="terminal-zsh-setup"
+readonly VERSION="4.0.0"
+readonly SCRIPT_NAME="vukiterm"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 readonly SCRIPT_DIR
 readonly REPO_ROOT="$SCRIPT_DIR"
@@ -34,7 +36,10 @@ readonly RUN_TS
 readonly P10K_DIR="$HOME/powerlevel10k"
 readonly FONT_SRC="$REPO_ROOT/fonts/DroidSansMono"
 readonly FONT_DST="/usr/share/fonts/DroidSansMono"
+readonly BIN_DST="/usr/local/bin"   # where release builds (starship, nu) go
+readonly BLESH_URL="https://github.com/akinomyoga/ble.sh/releases/download/nightly/ble-nightly.tar.xz"
 readonly -a TERMINALS=(terminator alacritty kitty xfce)
+readonly -a SHELLS=(zsh bash fish nushell)
 readonly -a DISTROS=(arch debian fedora opensuse)
 
 # ------------------------------------------------------------------------------
@@ -47,6 +52,7 @@ VERBOSE=false
 CONFLICT_MODE=""          # ask | overwrite | keep — resolved in main()
 INSTALL_GTK=false
 SELECTED_TERMINAL=""
+SELECTED_SHELL=""         # zsh unless -s or the wizard says otherwise
 SELECTED_DISTRO=""
 DETECTED_DISTRO=""
 DISTRO=""
@@ -181,13 +187,14 @@ trap on_interrupt INT TERM
 # ------------------------------------------------------------------------------
 show_help() {
     cat <<EOF
-${BOLD}${SCRIPT_NAME}${NC} v${VERSION} — Unified terminal & ZSH installer
+${BOLD}${SCRIPT_NAME}${NC} v${VERSION} — Unified terminal & shell installer
 
 ${BOLD}USAGE${NC}
     ./install.sh [OPTIONS]
 
 ${BOLD}OPTIONS${NC}
     -t, --terminal NAME   Terminal to install: terminator, alacritty, kitty, xfce
+    -s, --shell NAME      Shell to set up: zsh (default), bash, fish, nushell
     -d, --distro NAME     Distro family: arch, debian, fedora, opensuse
                           (default: auto-detected; derivatives like ubuntu or
                           manjaro are accepted and mapped to their family)
@@ -212,6 +219,7 @@ ${BOLD}EXAMPLES${NC}
     ./install.sh -t kitty                 # wizard with Kitty pre-selected
     ./install.sh --dry-run -t alacritty   # preview every action
     ./install.sh -y -t terminator -d debian --keep
+    ./install.sh -y -t kitty -s fish      # Kitty + fish with Starship
 
 Existing files are backed up as <file>.bak_<timestamp> before being replaced.
 Command output is logged to $(tilde "$CACHE_DIR")/install-<timestamp>.log
@@ -230,6 +238,16 @@ normalize_terminal() {
         alacritty)                     echo "alacritty" ;;
         kitty)                         echo "kitty" ;;
         xfce|xfce4|xfce4-terminal)     echo "xfce" ;;
+    esac
+}
+
+# Maps a shell name/alias to its internal key; prints nothing if unknown.
+normalize_shell() {
+    case "${1,,}" in
+        zsh)        echo "zsh" ;;
+        bash)       echo "bash" ;;
+        fish)       echo "fish" ;;
+        nu|nushell) echo "nushell" ;;
     esac
 }
 
@@ -280,6 +298,50 @@ terminal_description() {
         alacritty)  echo "minimal, GPU-accelerated" ;;
         kitty)      echo "GPU-accelerated, tabs, images" ;;
         xfce)       echo "lightweight Xfce terminal" ;;
+    esac
+}
+
+shell_display_name() {
+    case "$1" in
+        zsh)     echo "ZSH" ;;
+        bash)    echo "Bash" ;;
+        fish)    echo "fish" ;;
+        nushell) echo "Nushell" ;;
+        *)       echo "$1" ;;
+    esac
+}
+
+shell_binary() {
+    case "$1" in
+        nushell) echo "nu" ;;
+        *)       echo "$1" ;;
+    esac
+}
+
+shell_description() {
+    case "$1" in
+        zsh)     echo "Powerlevel10k, autosuggestions, highlighting" ;;
+        bash)    echo "Starship, ble.sh suggestions & highlighting" ;;
+        fish)    echo "Starship, built-in suggestions & highlighting" ;;
+        nushell) echo "Starship, structured data, built-in hints" ;;
+    esac
+}
+
+# The prompt each shell gets; both are styled the same way.
+shell_prompt_name() {
+    case "$1" in
+        zsh) echo "Powerlevel10k" ;;
+        *)   echo "Starship" ;;
+    esac
+}
+
+# Where each shell's aliases are installed.
+shell_alias_file() {
+    case "$1" in
+        zsh)     echo "$HOME/.aliasrc" ;;
+        bash)    echo "$HOME/.bash_aliases" ;;
+        fish)    echo "$CONFIG_HOME/fish/aliases.fish" ;;
+        nushell) echo "$CONFIG_HOME/nushell/autoload/aliases.nu" ;;
     esac
 }
 
@@ -338,6 +400,11 @@ parse_args() {
                 [[ -n "${2:-}" ]] || die "Missing value for $arg"
                 SELECTED_TERMINAL="$(normalize_terminal "$2")"
                 [[ -n "$SELECTED_TERMINAL" ]] || die "Invalid terminal: $2 (use: ${TERMINALS[*]})"
+                shift ;;
+            -s|--shell)
+                [[ -n "${2:-}" ]] || die "Missing value for $arg"
+                SELECTED_SHELL="$(normalize_shell "$2")"
+                [[ -n "$SELECTED_SHELL" ]] || die "Invalid shell: $2 (use: ${SHELLS[*]})"
                 shift ;;
             -d|--distro)
                 [[ -n "${2:-}" ]] || die "Missing value for $arg"
@@ -843,7 +910,51 @@ install_xfce() {
 }
 
 # ------------------------------------------------------------------------------
-#  ZSH, theme, fonts, dotfiles, login shell
+#  Release downloads (for tools missing from a distro's repositories)
+# ------------------------------------------------------------------------------
+# Rust target of the static (musl) release builds for this CPU; empty if none.
+release_target() {
+    case "$(uname -m)" in
+        x86_64|amd64)  echo "x86_64-unknown-linux-musl" ;;
+        aarch64|arm64) echo "aarch64-unknown-linux-musl" ;;
+    esac
+}
+
+ensure_download_tools() {
+    if ! have curl; then pkg_install_if_missing curl; fi
+    if ! have tar; then pkg_install_if_missing tar; fi
+}
+
+# latest_release_tag OWNER/REPO — tag of the latest GitHub release (no API call:
+# reads where /releases/latest redirects to).
+latest_release_tag() {
+    local url
+    url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$1/releases/latest")" || return 1
+    [[ "$url" == */tag/* ]] || return 1
+    printf '%s' "${url##*/}"
+}
+
+# install_release_binary NAME URL — download a .tar.gz release and install the
+# NAME executable it contains to $BIN_DST.
+install_release_binary() {
+    local name="$1" url="$2" dir="$CACHE_DIR/$1-release" bin
+    if [[ "$DRY_RUN" == true ]]; then
+        log_dry "would download ${url##*/} and install $name to $BIN_DST"
+        return 0
+    fi
+    ensure_download_tools
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    run "Downloading $name (${url##*/})" curl -fsSL --retry 2 -o "$dir/release.tar.gz" "$url"
+    run "Unpacking $name" tar -xzf "$dir/release.tar.gz" -C "$dir"
+    bin="$(find "$dir" -type f -name "$name" -print -quit)"
+    [[ -n "$bin" ]] || die "No '$name' executable in ${url##*/}"
+    run "Installing $name to $BIN_DST" $SUDO install -Dm755 "$bin" "$BIN_DST/$name"
+    rm -rf "$dir"
+}
+
+# ------------------------------------------------------------------------------
+#  Shells & plugins
 # ------------------------------------------------------------------------------
 install_zsh() {
     pkg_install_if_missing zsh
@@ -861,6 +972,104 @@ install_zsh() {
     done
     if [[ "$DISTRO" == arch ]]; then
         install_aur_package autojump
+    fi
+}
+
+# Bash: ble.sh adds the autosuggestions and syntax highlighting that zsh gets
+# from plugins; zoxide replaces autojump (`j <dir>`).
+install_bash() {
+    pkg_install_if_missing bash
+    install_optional_package bash-completion
+    install_optional_package zoxide
+    install_blesh
+}
+
+# fish has autosuggestions and syntax highlighting built in.
+install_fish() {
+    pkg_install_if_missing fish
+    install_optional_package zoxide
+}
+
+# Nushell has hints and syntax highlighting built in. Few distros package it,
+# so fall back to the official static build.
+install_nushell() {
+    if have nu; then
+        log_info "Nushell is already installed"
+    elif pkg_available nushell; then
+        pkg_install_if_missing nushell
+    else
+        log_step "No nushell package in your repositories — using the official release build"
+        install_nushell_release
+    fi
+    install_optional_package zoxide
+}
+
+install_nushell_release() {
+    local target tag
+    target="$(release_target)"
+    [[ -n "$target" ]] || die "No Nushell release build for $(uname -m). Install nushell manually, then re-run."
+    if [[ "$DRY_RUN" == true ]]; then
+        log_dry "would download the latest Nushell release (nu-<version>-${target}.tar.gz) and install nu to $BIN_DST"
+        return 0
+    fi
+    ensure_download_tools
+    tag="$(latest_release_tag nushell/nushell)" || die "Could not find the latest Nushell release on GitHub."
+    log_debug "Latest Nushell release: $tag"
+    install_release_binary nu \
+        "https://github.com/nushell/nushell/releases/download/${tag}/nu-${tag}-${target}.tar.gz"
+}
+
+# ble.sh is a per-user install in ~/.local/share/blesh. A plugin, so failures
+# only warn.
+install_blesh() {
+    local dir="$CACHE_DIR/blesh-release" src
+    if [[ -r "$HOME/.local/share/blesh/ble.sh" || -r /usr/share/blesh/ble.sh ]]; then
+        log_info "ble.sh is already installed ${DIM}(update it with ble-update)${NC}"
+        return 0
+    fi
+    if [[ "$DRY_RUN" == true ]]; then
+        log_dry "would download ble.sh (nightly) and install it to ~/.local/share/blesh"
+        return 0
+    fi
+    if ! have curl; then install_optional_package curl; fi
+    if ! have xz; then
+        if [[ "$PKG_MANAGER" == apt ]]; then install_optional_package xz-utils; else install_optional_package xz; fi
+    fi
+    if ! have curl || ! have xz || ! have tar; then
+        log_warn "ble.sh needs curl, tar and xz — skipped (bash works without it)"
+        return 0
+    fi
+
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    run --optional "Downloading ble.sh" curl -fsSL --retry 2 -o "$dir/ble.tar.xz" "$BLESH_URL" || return 0
+    run --optional "Unpacking ble.sh" tar -xJf "$dir/ble.tar.xz" -C "$dir" || return 0
+    src="$(find "$dir" -maxdepth 2 -type f -name ble.sh -print -quit)"
+    if [[ -z "$src" ]]; then
+        log_warn "ble.sh archive had an unexpected layout — skipped"
+        return 0
+    fi
+    run --optional "Installing ble.sh to ~/.local/share/blesh" bash "$src" --install "$HOME/.local/share" || true
+    rm -rf "$dir"
+}
+
+# ------------------------------------------------------------------------------
+#  Prompt, fonts, dotfiles, login shell
+# ------------------------------------------------------------------------------
+# Starship is the prompt for bash, fish and Nushell. ~/.config/starship.toml
+# makes it look like the Powerlevel10k setup used for ZSH.
+install_starship() {
+    local target
+    if have starship; then
+        log_info "Starship is already installed"
+    elif pkg_available starship; then
+        pkg_install_if_missing starship
+    else
+        target="$(release_target)"
+        [[ -n "$target" ]] || die "No Starship release build for $(uname -m). Install starship manually, then re-run."
+        log_step "No starship package in your repositories — using the official release build"
+        install_release_binary starship \
+            "https://github.com/starship/starship/releases/latest/download/starship-${target}.tar.gz"
     fi
 }
 
@@ -897,21 +1106,37 @@ install_fonts() {
 }
 
 install_dotfiles() {
-    local src="$REPO_ROOT/config/zsh"
-
-    ensure_dir "$HOME/.cache"
-    if [[ ! -e "$HOME/.cache/zshhistory" ]]; then
-        if [[ "$DRY_RUN" == true ]]; then
-            log_dry "would create ~/.cache/zshhistory"
-        else
-            touch "$HOME/.cache/zshhistory"
-            log_info "Created ~/.cache/zshhistory"
-        fi
+    local cfg="$REPO_ROOT/config"
+    case "$SELECTED_SHELL" in
+        zsh)
+            ensure_dir "$HOME/.cache"
+            if [[ ! -e "$HOME/.cache/zshhistory" ]]; then
+                if [[ "$DRY_RUN" == true ]]; then
+                    log_dry "would create ~/.cache/zshhistory"
+                else
+                    touch "$HOME/.cache/zshhistory"
+                    log_info "Created ~/.cache/zshhistory"
+                fi
+            fi
+            copy_config "$cfg/zsh/.zshrc"    "$HOME/.zshrc"
+            copy_config "$cfg/zsh/.p10k.zsh" "$HOME/.p10k.zsh"
+            copy_config "$cfg/zsh/.aliasrc"  "$(shell_alias_file zsh)" ;;
+        bash)
+            copy_config "$cfg/bash/.bashrc"      "$HOME/.bashrc"
+            copy_config "$cfg/bash/.bash_aliases" "$(shell_alias_file bash)" ;;
+        fish)
+            copy_config "$cfg/fish/config.fish"  "$CONFIG_HOME/fish/config.fish"
+            copy_config "$cfg/fish/aliases.fish" "$(shell_alias_file fish)" ;;
+        nushell)
+            copy_config "$cfg/nushell/env.nu"     "$CONFIG_HOME/nushell/env.nu"
+            copy_config "$cfg/nushell/config.nu"  "$CONFIG_HOME/nushell/config.nu"
+            copy_config "$cfg/nushell/aliases.nu" "$(shell_alias_file nushell)" ;;
+        *)  die "Unknown shell: $SELECTED_SHELL" ;;
+    esac
+    if [[ "$SELECTED_SHELL" != zsh ]]; then
+        # Starship always reads ~/.config, whatever XDG_CONFIG_HOME says
+        copy_config "$cfg/starship/starship.toml" "$HOME/.config/starship.toml"
     fi
-
-    copy_config "$src/.zshrc"    "$HOME/.zshrc"
-    copy_config "$src/.p10k.zsh" "$HOME/.p10k.zsh"
-    copy_config "$src/.aliasrc"  "$HOME/.aliasrc"
 }
 
 install_gtk_theme() {
@@ -922,34 +1147,35 @@ install_gtk_theme() {
 }
 
 set_login_shell() {
-    local user zsh_path current
+    local user bin shell_path current
     user="$(id -un)"
-    zsh_path="$(command -v zsh || true)"
+    bin="$(shell_binary "$SELECTED_SHELL")"
+    shell_path="$(command -v "$bin" || true)"
 
-    if [[ -z "$zsh_path" ]]; then
+    if [[ -z "$shell_path" ]]; then
         if [[ "$DRY_RUN" == true ]]; then
-            log_dry "would make zsh the login shell for $user"
+            log_dry "would make $bin the login shell for $user"
         else
-            log_warn "zsh not found on PATH — login shell unchanged"
+            log_warn "$bin not found on PATH — login shell unchanged"
         fi
         return 0
     fi
 
     current="$(getent passwd "$user" 2>/dev/null | cut -d: -f7 || true)"
     [[ -n "$current" ]] || current="$(awk -F: -v u="$user" '$1 == u { print $7 }' /etc/passwd)"
-    if [[ "$current" == */zsh ]]; then
-        log_info "Login shell is already zsh ($current)"
+    if [[ "$current" == */"$bin" ]]; then
+        log_info "Login shell is already $bin ($current)"
         return 0
     fi
 
-    if ! grep -qxF "$zsh_path" /etc/shells 2>/dev/null; then
-        run "Registering $zsh_path in /etc/shells" \
-            $SUDO sh -c 'printf "%s\n" "$1" >> /etc/shells' _ "$zsh_path"
+    if ! grep -qxF "$shell_path" /etc/shells 2>/dev/null; then
+        run "Registering $shell_path in /etc/shells" \
+            $SUDO sh -c 'printf "%s\n" "$1" >> /etc/shells' _ "$shell_path"
     fi
     if have chsh; then
-        run "Changing login shell to $zsh_path" $SUDO chsh -s "$zsh_path" "$user"
+        run "Changing login shell to $shell_path" $SUDO chsh -s "$shell_path" "$user"
     else
-        run "Changing login shell to $zsh_path" $SUDO usermod -s "$zsh_path" "$user"
+        run "Changing login shell to $shell_path" $SUDO usermod -s "$shell_path" "$user"
     fi
 }
 
@@ -980,7 +1206,7 @@ ui_banner() {
     echo ""
     ui_box "$ACCENT" \
         "${BOLD}${ACCENT}${SCRIPT_NAME}${NC}  ${DIM}v${VERSION}${NC}" \
-        "Terminal & ZSH setup for Linux"
+        "Terminal & shell setup for Linux"
     if [[ "$DRY_RUN" == true ]]; then
         printf '  %sDRY RUN — nothing will be changed%s\n' "$MAGENTA$BOLD" "$NC"
     fi
@@ -1004,17 +1230,40 @@ ui_step() {
 }
 
 build_plan() {
+    local term_name shell_name shell_step prompt_step dotfiles_step
+    term_name="$(terminal_display_name "$SELECTED_TERMINAL")"
+    shell_name="$(shell_display_name "$SELECTED_SHELL")"
+    case "$SELECTED_SHELL" in
+        zsh)
+            shell_step="Install zsh, autosuggestions, syntax-highlighting, autojump"
+            dotfiles_step="Copy .zshrc, .p10k.zsh and .aliasrc to ~" ;;
+        bash)
+            shell_step="Install bash-completion, zoxide and ble.sh (suggestions, highlighting)"
+            dotfiles_step="Copy .bashrc and .bash_aliases to ~, starship.toml to ~/.config" ;;
+        fish)
+            shell_step="Install fish and zoxide (suggestions & highlighting are built in)"
+            dotfiles_step="Copy config.fish and aliases.fish to ~/.config/fish, starship.toml to ~/.config" ;;
+        nushell)
+            shell_step="Install Nushell and zoxide (hints & highlighting are built in)"
+            dotfiles_step="Copy env.nu, config.nu and aliases.nu to ~/.config/nushell, starship.toml to ~/.config" ;;
+    esac
+    if [[ "$SELECTED_SHELL" == zsh ]]; then
+        prompt_step="Install or update the prompt theme in ~/powerlevel10k"
+    else
+        prompt_step="Install the Starship prompt (styled like the Powerlevel10k setup)"
+    fi
+
     PLAN=(
-        "$(terminal_display_name "$SELECTED_TERMINAL")|Install $(terminal_display_name "$SELECTED_TERMINAL") and copy its config"
-        "ZSH & plugins|Install zsh, autosuggestions, syntax-highlighting, autojump"
-        "Powerlevel10k|Install or update the prompt theme in ~/powerlevel10k"
+        "${term_name}|Install ${term_name} and copy its config"
+        "${shell_name} & plugins|${shell_step}"
+        "$(shell_prompt_name "$SELECTED_SHELL")|${prompt_step}"
         "Fonts|Install MesloLGS NF & Droid Sans Mono Nerd Fonts system-wide"
-        "Dotfiles|Copy .zshrc, .p10k.zsh and .aliasrc to ~"
+        "Dotfiles|${dotfiles_step}"
     )
     if [[ "$INSTALL_GTK" == true ]]; then
         PLAN+=("GTK theme|Copy window decorations & VTE padding to ~/.config/gtk-3.0")
     fi
-    PLAN+=("Login shell|Make zsh your default shell")
+    PLAN+=("Login shell|Make $(shell_binary "$SELECTED_SHELL") your default shell")
     STEP_TOTAL=${#PLAN[@]}
 }
 
@@ -1030,6 +1279,7 @@ ui_review() {
 
     printf '\n  %sSummary%s\n' "$BOLD" "$NC"
     ui_kv "Terminal" "$(terminal_display_name "$SELECTED_TERMINAL")"
+    ui_kv "Shell" "$(shell_display_name "$SELECTED_SHELL") ${DIM}· $(shell_prompt_name "$SELECTED_SHELL") prompt${NC}"
     ui_kv "Distro" "$distro"
     if [[ $EUID -eq 0 && -n "${SUDO_USER:-}" ]]; then
         ui_kv "User" "${YELLOW}root via sudo — files go to ${HOME}, not ~${SUDO_USER}${NC}"
@@ -1146,21 +1396,39 @@ goodbye() {
     exit 0
 }
 
-# Terminal picker. Returns 1 on Quit / q.
+# Terminal picker. LAST_LABEL is "Quit" (first page, the default) or "Back"
+# (from the review screen). Returns 1 on it / q.
 select_terminal() {
-    local options=() t start=0 hint
+    local last="${1:-Quit}" options=() t start=0 hint
     for t in "${TERMINALS[@]}"; do
         hint="$(terminal_description "$t")"
         if have "$(terminal_binary "$t")"; then hint+=" · installed"; fi
         options+=("$(terminal_display_name "$t")|$hint")
         if [[ "$t" == "$SELECTED_TERMINAL" ]]; then start=$(( ${#options[@]} - 1 )); fi
     done
-    options+=("Quit")
+    options+=("$last")
 
-    ui_screen "Step 1 of 2 · Terminal"
+    ui_screen "Step 1 of 3 · Terminal"
     choose_option -i "$start" "${BOLD}Which terminal do you want to set up?${NC}" "${options[@]}" || return 1
     (( SELECTED_INDEX < ${#TERMINALS[@]} )) || return 1
     SELECTED_TERMINAL="${TERMINALS[$SELECTED_INDEX]}"
+}
+
+# Shell picker. Returns 1 on Back / q.
+select_shell() {
+    local options=() s start=0 hint
+    for s in "${SHELLS[@]}"; do
+        hint="$(shell_description "$s")"
+        if have "$(shell_binary "$s")"; then hint+=" · installed"; fi
+        options+=("$(shell_display_name "$s")|$hint")
+        if [[ "$s" == "$SELECTED_SHELL" ]]; then start=$(( ${#options[@]} - 1 )); fi
+    done
+    options+=("Back")
+
+    ui_screen "Step 2 of 3 · Shell"
+    choose_option -i "$start" "${BOLD}Which shell do you want to set up?${NC}" "${options[@]}" || return 1
+    (( SELECTED_INDEX < ${#SHELLS[@]} )) || return 1
+    SELECTED_SHELL="${SHELLS[$SELECTED_INDEX]}"
 }
 
 # Distro picker. Returns 1 on Back / q.
@@ -1180,17 +1448,18 @@ select_distro() {
     set_distro "${DISTROS[$SELECTED_INDEX]}"
 }
 
-# Review screen with toggles. Returns 0 to start, 1 to go back to the terminal picker.
+# Review screen with toggles. Returns 0 to start; Quit exits.
 review_menu() {
     local cur=0
     while true; do
-        ui_screen "Step 2 of 2 · Review"
+        ui_screen "Step 3 of 3 · Review"
         ui_review
         local go="Start installation"
         [[ "$DRY_RUN" == true ]] && go="Start dry run"
         local options=(
             "$go|run the plan above"
             "Change terminal"
+            "Change shell"
             "Change distro"
             "Existing files: $(conflict_mode_label)|enter to cycle"
             "GTK theme: $([[ "$INSTALL_GTK" == true ]] && echo on || echo off)|window decorations + VTE padding (replaces gtk-3.0/settings.ini)"
@@ -1200,40 +1469,64 @@ review_menu() {
         cur=$SELECTED_INDEX
         case "$SELECTED_INDEX" in
             0) return 0 ;;
-            1) return 1 ;;
-            2) select_distro || true ;;
-            3) case "$CONFLICT_MODE" in
+            1) select_terminal Back || true ;;
+            2) select_shell || true ;;
+            3) select_distro || true ;;
+            4) case "$CONFLICT_MODE" in
                    ask)       CONFLICT_MODE="overwrite" ;;
                    overwrite) CONFLICT_MODE="keep" ;;
                    *)         CONFLICT_MODE="ask" ;;
                esac ;;
-            4) [[ "$INSTALL_GTK" == true ]] && INSTALL_GTK=false || INSTALL_GTK=true ;;
-            5) goodbye ;;
+            5) [[ "$INSTALL_GTK" == true ]] && INSTALL_GTK=false || INSTALL_GTK=true ;;
+            6) goodbye ;;
         esac
     done
 }
 
+# Pages: terminal → shell → review. A page already answered on the command
+# line (-t, -s) is skipped; Back on the shell page returns to the terminals.
 run_wizard() {
     [[ -t 0 ]] || die "Interactive mode needs a terminal on stdin. Use -y -t <terminal> instead."
 
     if [[ "$DISTRO" == unknown ]]; then
         select_distro || goodbye
     fi
-    # Skip the terminal page when -t was given on the command line.
-    if [[ -z "$SELECTED_TERMINAL" ]]; then
-        select_terminal || goodbye
-    fi
-    until review_menu; do
-        select_terminal || goodbye
+
+    local page=terminal ask_shell=true
+    if [[ -n "$SELECTED_SHELL" ]]; then ask_shell=false; fi
+    if [[ -n "$SELECTED_TERMINAL" ]]; then page=shell; fi
+    while [[ "$page" != review ]]; do
+        case "$page" in
+            terminal)
+                select_terminal || goodbye
+                page=shell ;;
+            shell)
+                if [[ "$ask_shell" != true ]] || select_shell; then
+                    page=review
+                else
+                    page=terminal
+                fi ;;
+        esac
     done
+    review_menu
 }
 
 # ------------------------------------------------------------------------------
 #  Installation runner
 # ------------------------------------------------------------------------------
+# Tools the selected shell's aliases switch to when installed. Nushell keeps
+# its own structured ls, du and find, so it doesn't use lsd, duf or fd.
+alias_tools() {
+    case "$SELECTED_SHELL" in
+        nushell) echo "bat rg fzf btm curlie ncdu" ;;
+        *)       echo "bat lsd rg fd fzf btm duf curlie ncdu" ;;
+    esac
+}
+
 missing_alias_tools() {
-    local missing=() t
-    for t in bat lsd rg fd fzf btm duf curlie ncdu; do
+    local missing=() tools=() t
+    read -ra tools <<<"$(alias_tools)"
+    for t in "${tools[@]}"; do
         case "$t" in
             bat) have bat || have batcat || missing+=("$t") ;;
             fd)  have fd  || have fdfind || missing+=("$t") ;;
@@ -1244,8 +1537,10 @@ missing_alias_tools() {
 }
 
 ui_finish() {
-    local secs=$((SECONDS - INSTALL_START)) term_name missing title color
+    local secs=$((SECONDS - INSTALL_START)) term_name shell_name shell_bin missing title color
     term_name="$(terminal_display_name "$SELECTED_TERMINAL")"
+    shell_name="$(shell_display_name "$SELECTED_SHELL")"
+    shell_bin="$(shell_binary "$SELECTED_SHELL")"
     missing="$(missing_alias_tools)"
 
     if [[ "$DRY_RUN" == true ]]; then
@@ -1259,7 +1554,7 @@ ui_finish() {
     echo ""
     ui_box "$color" \
         "${BOLD}${color}${title}${NC}" \
-        "${term_name} + ZSH on $(distro_display_name "$DISTRO") ${DIM}in $((secs / 60))m $((secs % 60))s${NC}"
+        "${term_name} + ${shell_name} on $(distro_display_name "$DISTRO") ${DIM}in $((secs / 60))m $((secs % 60))s${NC}"
 
     if (( ${#WARNINGS[@]} )); then
         printf '\n  %sWarnings%s\n' "$BOLD" "$NC"
@@ -1273,10 +1568,16 @@ ui_finish() {
     fi
 
     printf '\n  %sNext steps%s\n' "$BOLD" "$NC"
-    printf '    %s Open %s, or run %sexec zsh%s in this one\n' "$ACCENT$G_STEP$NC" "$term_name" "$BOLD" "$NC"
-    printf '    %s Run %sp10k configure%s to restyle the prompt\n' "$ACCENT$G_STEP$NC" "$BOLD" "$NC"
+    printf '    %s Open %s, or run %sexec %s%s in this one\n' "$ACCENT$G_STEP$NC" "$term_name" "$BOLD" "$shell_bin" "$NC"
+    if [[ "$SELECTED_SHELL" == zsh ]]; then
+        printf '    %s Run %sp10k configure%s to restyle the prompt\n' "$ACCENT$G_STEP$NC" "$BOLD" "$NC"
+    else
+        printf '    %s Edit %s~/.config/starship.toml%s to restyle the prompt\n' "$ACCENT$G_STEP$NC" "$BOLD" "$NC"
+        printf '    %s Jump to directories you use often with %sj <name>%s (zoxide)\n' "$ACCENT$G_STEP$NC" "$BOLD" "$NC"
+    fi
     if [[ -n "$missing" ]]; then
-        printf '    %s Optional tools used by ~/.aliasrc: %s%s%s\n' "$ACCENT$G_STEP$NC" "$DIM" "$missing" "$NC"
+        printf '    %s Optional tools used by %s: %s%s%s\n' "$ACCENT$G_STEP$NC" \
+            "$(tilde "$(shell_alias_file "$SELECTED_SHELL")")" "$DIM" "$missing" "$NC"
     fi
     if [[ "$LOG_FILE" != /dev/null ]]; then
         printf '\n  %sLog: %s%s\n' "$DIM" "$(tilde "$LOG_FILE")" "$NC"
@@ -1301,8 +1602,18 @@ run_installation() {
         *)          die "Unknown terminal: $SELECTED_TERMINAL" ;;
     esac
 
-    ui_step "ZSH & plugins";  install_zsh
-    ui_step "Powerlevel10k";  install_p10k
+    ui_step "$(shell_display_name "$SELECTED_SHELL") & plugins"
+    case "$SELECTED_SHELL" in
+        zsh)     install_zsh ;;
+        bash)    install_bash ;;
+        fish)    install_fish ;;
+        nushell) install_nushell ;;
+        *)       die "Unknown shell: $SELECTED_SHELL" ;;
+    esac
+
+    ui_step "$(shell_prompt_name "$SELECTED_SHELL")"
+    if [[ "$SELECTED_SHELL" == zsh ]]; then install_p10k; else install_starship; fi
+
     ui_step "Fonts";          install_fonts
     ui_step "Dotfiles";       install_dotfiles
     if [[ "$INSTALL_GTK" == true ]]; then
@@ -1319,7 +1630,7 @@ init_log() {
     LOG_FILE="$CACHE_DIR/install-${RUN_TS}.log"
     {
         echo "${SCRIPT_NAME} v${VERSION} — $(date)"
-        echo "terminal=${SELECTED_TERMINAL} distro=${DISTRO} pkg=${PKG_MANAGER} conflicts=${CONFLICT_MODE} gtk=${INSTALL_GTK}"
+        echo "terminal=${SELECTED_TERMINAL} shell=${SELECTED_SHELL} distro=${DISTRO} pkg=${PKG_MANAGER} conflicts=${CONFLICT_MODE} gtk=${INSTALL_GTK}"
     } >"$LOG_FILE"
     # Keep only the 10 most recent logs
     find "$CACHE_DIR" -maxdepth 1 -name 'install-*.log' -printf '%T@ %p\n' 2>/dev/null \
@@ -1348,6 +1659,7 @@ main() {
 
     if [[ "$NON_INTERACTIVE" == true ]]; then
         [[ "$DISTRO" != unknown ]] || die "Could not detect your distro. Use --distro (${DISTROS[*]})."
+        SELECTED_SHELL="${SELECTED_SHELL:-zsh}"
     else
         run_wizard
         ui_clear

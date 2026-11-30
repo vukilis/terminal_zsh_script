@@ -1,0 +1,178 @@
+# ~/.config/starship.toml — prompt for bash, fish and Nushell.
+#
+# Styled like the Powerlevel10k "rainbow" prompt of the ZSH setup
+# (config/zsh/.p10k.zsh), so every shell looks the same:
+#
+#   line 1  ╭─░▒▓ os-icon > directory > git ......... status  took  jobs  time ▓▒░
+#   line 2  ╰─
+#
+# Colours are palette indexes copied from ~/.p10k.zsh: 3 is the amber
+# (#e5b566 in the bundled terminal themes), 232 near-black, 55 purple for git.
+# Needs a Nerd Font (the bundled MesloLGS NF). Nerd Font glyphs are written as
+# \uXXXX escapes so they survive any editor.
+# Reference: https://starship.rs/config/
+
+"$schema" = "https://starship.rs/config-schema.json"
+
+# Blank line before each prompt (POWERLEVEL9K_PROMPT_ADD_NEWLINE=true)
+add_newline = true
+# Give `git status` a little longer in big repositories
+command_timeout = 1000
+
+# $fill pushes everything after it to the right edge of line 1, where p10k
+# draws its right prompt.
+format = """
+[╭─](244)\
+[░▒▓](3)\
+$os\
+$directory\
+$git_branch\
+$git_commit\
+$git_state\
+$git_status\
+$fill\
+$status\
+$cmd_duration\
+$jobs\
+$python\
+$conda\
+$nix_shell\
+$username\
+$hostname\
+$memory_usage\
+$time\
+$line_break\
+[╰─](244) """
+
+[fill]
+symbol = " "
+
+# ── Left: OS icon > directory > git ─────────────────────────────────────────
+# Each segment draws the arrow into the next one, so the chain stays joined
+# both inside and outside a git repository.
+
+[os]
+disabled = false
+format = "[ $symbol ](fg:232 bg:3)[\uE0B0](fg:3 bg:232)"
+
+[os.symbols]
+Alpine = "\uF300"
+Arch = "\uF303"
+Artix = "\uF31A"
+CentOS = "\uF304"
+Debian = "\uF306"
+EndeavourOS = "\uF31A"
+Fedora = "\uF30A"
+Garuda = "\uF31A"
+Gentoo = "\uF30D"
+Linux = "\uF31A"
+Manjaro = "\uF312"
+Mint = "\uF30E"
+NixOS = "\uF313"
+openSUSE = "\uF314"
+Pop = "\uF31A"
+Raspbian = "\uF315"
+Redhat = "\uF316"
+RedHatEnterprise = "\uF316"
+SUSE = "\uF314"
+Ubuntu = "\uF31B"
+Unknown = "\uF31A"
+
+[directory]
+style = "fg:3 bg:232"
+truncation_length = 3
+truncation_symbol = "…/"
+read_only = " \uF023"
+read_only_style = "fg:3 bg:232"
+# Outside a repository: round cap after the directory
+format = "[ $path ]($style)[$read_only]($read_only_style)[\uE0B4](fg:232)"
+# Inside a repository: arrow into the git segment instead
+before_repo_root_style = "fg:250 bg:232"
+repo_root_style = "fg:3 bg:232"
+repo_root_format = "[ $before_root_path]($before_repo_root_style)[$repo_root]($repo_root_style)[$path ]($style)[$read_only]($read_only_style)[\uE0B0](fg:232 bg:55)"
+
+[git_branch]
+symbol = "\uF126 "
+style = "fg:0 bg:55"
+format = "[ $symbol$branch]($style)"
+
+[git_commit]
+style = "fg:0 bg:55"
+format = "[ @$hash]($style)"
+
+[git_state]
+style = "fg:0 bg:55"
+format = "[ $state( $progress_current/$progress_total)]($style)"
+
+# Same markers as p10k: ~conflicts *stash +staged !modified ?untracked ⇡⇣
+# The round cap closing the git segment lives here.
+[git_status]
+style = "fg:0 bg:55"
+format = "[$conflicted$stashed$deleted$renamed$modified$staged$untracked$ahead_behind ]($style)[\uE0B4](fg:55)"
+conflicted = " ~$count"
+stashed = " *$count"
+deleted = " ✘$count"
+renamed = " »$count"
+modified = " !$count"
+staged = " +$count"
+untracked = " ?$count"
+ahead = " ⇡$count"
+behind = " ⇣$count"
+diverged = " ⇡$ahead_count⇣$behind_count"
+up_to_date = ""
+
+# ── Right: status, duration, jobs, environments, context, RAM, time ─────────
+# Every segment starts with its own round head, so any of them can be absent.
+# Icons go after the text, as in p10k's right prompt.
+
+[status]
+disabled = false
+symbol = "✘"
+format = "[\uE0B6](fg:1)[ $status $symbol ](fg:3 bg:1)"
+
+# Shown for commands that took 3s or longer
+[cmd_duration]
+min_time = 3_000
+show_milliseconds = false
+format = "[\uE0B6](fg:3)[ $duration \uF252 ](fg:0 bg:3)"
+
+[jobs]
+symbol = "\uF013"
+format = "[\uE0B6](fg:0)[ $number$symbol ](fg:6 bg:0)"
+
+# Python: only an active virtualenv, not every project with a .py file
+[python]
+detect_extensions = []
+detect_files = []
+detect_folders = []
+symbol = "\uE73C"
+format = "[\uE0B6](fg:4)[ $virtualenv $symbol ](fg:0 bg:4)"
+
+[conda]
+symbol = "\uE73C"
+format = "[\uE0B6](fg:4)[ $environment $symbol ](fg:0 bg:4)"
+
+[nix_shell]
+symbol = "\uF313"
+format = "[\uE0B6](fg:4)[ ($name )$symbol ](fg:0 bg:4)"
+
+# user and host only as root or over SSH, like p10k's context segment
+[username]
+style_user = "fg:3 bg:0"
+style_root = "fg:1 bg:0"
+format = "[\uE0B6](fg:0)[ $user ]($style)"
+
+[hostname]
+ssh_symbol = ""
+format = "[\uE0B6](fg:0)[ @$hostname ](fg:3 bg:0)"
+
+[memory_usage]
+disabled = false
+threshold = -1
+symbol = "\uF2DB"
+format = "[\uE0B6](fg:232)[ $ram $symbol ](fg:3 bg:232)"
+
+[time]
+disabled = false
+time_format = "%H:%M"
+format = "[\uE0B6](fg:3)[ $time \uF017 ](fg:232 bg:3)[▓▒░](3)"

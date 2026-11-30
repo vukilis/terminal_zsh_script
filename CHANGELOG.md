@@ -4,6 +4,47 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## Release 4.0.0 - 2026-11-30
+
+You can now set up Bash, fish or Nushell instead of ZSH. Each one gets the
+same prompt style, aliases and command-time log as the ZSH setup. ZSH is
+still the default, and the ZSH setup itself is unchanged. The project has a
+new name to match: **vukiterm**.
+
+### Added
+
+- **Shell choice:** new `-s, --shell` option (`zsh`, `bash`, `fish`,
+  `nushell` or `nu`) and a new wizard page between the terminal and the
+  review screen. The review screen has a "Change shell" entry.
+- **Starship prompt for Bash, fish and Nushell:** `~/.config/starship.toml`
+  copies the Powerlevel10k layout of `.p10k.zsh`: two lines, OS icon,
+  directory and git on the left, then exit status, command duration, jobs,
+  RAM and time on the right, in the same amber colours.
+- **Bash config:** `~/.bashrc` and `~/.bash_aliases`, with ble.sh for
+  autosuggestions and syntax highlighting (installed to
+  `~/.local/share/blesh`) and bash-completion.
+- **fish config:** `~/.config/fish/config.fish` and `aliases.fish`.
+- **Nushell config:** `~/.config/nushell/env.nu`, `config.nu` and
+  `autoload/aliases.nu` (Nushell 0.101 or newer). Nushell's own structured
+  `ls`, `du`, `find` and `ps` are kept.
+- **zoxide** for Bash, fish and Nushell: `j <dir>` jumps to a directory you
+  use often, like autojump does for ZSH.
+- The command-time log (`~/.cmd_history_log`, `cmd-stats`, `cmd-total`,
+  `cmd-usage`), `ex` and `clicolors` work in every shell.
+- **Release builds:** when your repositories have no `starship` or
+  `nushell` package (Debian, Ubuntu, Fedora…), the official static build
+  is downloaded from GitHub and installed to `/usr/local/bin`.
+
+### Changed
+
+- **New name: vukiterm.** The repository was `terminal_zsh_script` and the
+  installer called itself `terminal-zsh-setup`. Install logs and the
+  Alacritty build folder moved from `~/.cache/terminal-zsh-setup/` to
+  `~/.cache/vukiterm/`. You can delete the old folder.
+- The login shell step sets whichever shell you chose.
+- The final summary shows the next steps for your shell (for example
+  `exec fish`) and lists the missing tools for that shell's alias file.
+
 ## Release 3.1.0 - 2026-11-30
 
 This release gives the installer a new interactive interface. It also makes
