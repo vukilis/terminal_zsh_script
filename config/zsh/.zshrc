@@ -67,25 +67,27 @@ bindkey "^[[1;5D" backward-word
 #bindkey '^A' beginning-of-line
 #bindkey '^E' end-of-line
 
-# Detect Operating System
-if [[ -f /etc/os-release ]]; then
-    OS_ID=$(grep -oP '^ID=\K.*' /etc/os-release | tr -d '"')
-fi
+# Plugins: load each one from wherever this distro's package put it
+#   /usr/share/zsh/plugins  Arch, CachyOS, Manjaro…
+#   /usr/share              Debian, Ubuntu, Fedora, openSUSE…
+#   ~/.zsh/plugins          manual git clones
+_load_zsh_plugin() {
+    local dir
+    for dir in /usr/share/zsh/plugins /usr/share "$HOME/.zsh/plugins"; do
+        if [[ -r "$dir/$1/$1.zsh" ]]; then
+            source "$dir/$1/$1.zsh"
+            return 0
+        fi
+    done
+    return 1
+}
+_load_zsh_plugin zsh-autosuggestions
+_load_zsh_plugin zsh-syntax-highlighting
+_load_zsh_plugin zsh-history-substring-search   # must come after syntax-highlighting
+unfunction _load_zsh_plugin
 
-if [[ "$OS_ID" == "arch" ]]; then
-    # --- Arch Linux Paths ---
-    source /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh
-    source /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
-    source ~/.zsh/plugins/zsh-history-substring-search/zsh-history-substring-search.zsh
-elif [[ "$OS_ID" == "debian" || "$OS_ID" == "ubuntu" || "$OS_ID" == "neon" ]]; then
-    # --- Debian / Ubuntu / KDE Neon Paths ---
-    source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
-    source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
-    source ~/.zsh/plugins/zsh-history-substring-search/zsh-history-substring-search.zsh	
-fi
-
-source /usr/share/autojump/autojump.zsh
-source ~/powerlevel10k/powerlevel10k.zsh-theme
+[[ -r /usr/share/autojump/autojump.zsh ]] && source /usr/share/autojump/autojump.zsh
+[[ -r ~/powerlevel10k/powerlevel10k.zsh-theme ]] && source ~/powerlevel10k/powerlevel10k.zsh-theme
 
 if [ -e /home/website/.nix-profile/etc/profile.d/nix.sh ]; then . /home/website/.nix-profile/etc/profile.d/nix.sh; fi # added by Nix installer
 
